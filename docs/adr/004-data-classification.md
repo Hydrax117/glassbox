@@ -33,6 +33,7 @@ crossing, and the properties that are absent and therefore must not be claimed.
 | **Simulation result** | `INTERNAL` | Trace events, budget usage, auth diagnostics, stack traces | Crosses CLI↔simulator boundary via bounded JSON IPC; validated before host consumption |
 | **Signed audit log** | `INTERNAL` | Canonical payload, SHA-256 hash, Ed25519 signature, public key | Written to disk by host only; secrets are redacted before signing |
 | **Snapshot / ledger state** | `INTERNAL` | `ledgerEntries`, `linearMemory`, fingerprint | Stored content-addressed locally (`~/.glassbox/cache/snapshots/`); not transmitted to external services |
+| **Session state** | `INTERNAL` | Session payload (envelope/result XDR, sim request/response, trace, bundle, source map, annotations) in `~/.Glassbox/sessions.db`; session metadata (ID, name, tx hash, network, provenance) | Sensitive payload fields optionally sealed in an AES-256-GCM `EncryptedEnvelope` via `--encrypt` / `GLASSBOX_SESSION_ENCRYPTION` plus a key provider; `.gbx` share archives treated as sensitive |
 | **User metadata** | `INTERNAL` | `--metadata key=value` entries | Length-capped (key ≤128 chars, value ≤1024 chars), null-byte stripped, embedded in signed audit log |
 | **Telemetry / OTLP** | `PUBLIC` | Command name, trace spans, hash fingerprints | Command name sanitised (alphanumeric/dash/colon/underscore, ≤64 chars); hash values replaced with 32-char fingerprint (`sha256:<prefix>`) |
 | **Crash reports** | `PUBLIC` | Panic stack, error message | Opt-in only; no transaction payload, no credentials, version/commit only |
@@ -103,7 +104,8 @@ the controls applied.
 | Data | Direction | Mechanism | Controls |
 |---|---|---|---|
 | `PersistedSnapshot` (ledger entries, linear memory, metadata) | Host → Filesystem | Atomic write (write-to-tmp then rename) | Fingerprint computed and embedded; verified on load |
-| Session state | Host → SQLite (`modernc.org/sqlite`) | In-process SQL | No credentials stored; session IDs only |
+| Session state | Host → SQLite (`modernc.org/sqlite`) | In-process SQL | Replay payload fields (XDR, sim request/response, trace, bundle, source map, annotations) stored in `~/.Glassbox/sessions.db`; opt-in AES-256-GCM envelope encryption via `--encrypt` / `GLASSBOX_SESSION_ENCRYPTION` and a key provider (`internal/session/encryption.go`); index/metadata fields remain plaintext for listing and GC |
+| Trace export files | Host → Filesystem | `--trace-output` / `glassbox trace` export (text, JSON, HTML, Markdown) | `INTERNAL` trace data written plaintext to the operator-chosen path with mode `0644`; the destination directory's permissions are the operator's responsibility |
 | Signed audit log | Host → Filesystem | Write to operator-specified path | Secrets redacted before signing; canonical form is the signed artifact |
 | Closed audit segment (`segment-NNNNNN-timestamp.jsonl`) | Host → Filesystem | Atomic rename of active segment | Immutable after close; SHA-256 of body embedded in `SegmentManifest` |
 | `SegmentManifest` (`.manifest.json`) | Host → Filesystem | Atomic write (temp+rename) | Immutable after write; records `sha256`, `previous_segment_hash`, sequence, timestamps, record count |
@@ -232,6 +234,11 @@ The following properties are **not** provided and must not be assumed:
   Glassbox's control.
 - **Audit log confidentiality.** The audit log is signed but not encrypted;
   anyone with the file can read the payload (post-redaction).
+- **Session payload confidentiality at rest by default.** Session encryption
+  (`--encrypt` / `GLASSBOX_SESSION_ENCRYPTION`) is opt-in; without it,
+  `~/.Glassbox/sessions.db` holds replay payloads (XDR, simulation
+  request/response, trace, annotations) in plaintext. Operators handling
+  sensitive transactions should enable encryption or apply filesystem ACLs.
 
 ## Rationale
 
@@ -291,6 +298,9 @@ approach is planned as the `AuditPayloadSchema` matures.
 | Browser bindings exclude `child_process`/`fs`/`path` | `docs/bindings-environments.md` |
 | Crash reporting opt-in, no payload | `cmd/glassbox/main.go` |
 | KMS: only hash bytes cross to AWS | `internal/signer/kms.go`, `docs/audit-kms-signing.md` |
+| Session payload envelope encryption (AES-256-GCM, opt-in) | `internal/session/encryption.go` (`EncryptSessionPayload`, `EncryptedEnvelope`) |
+| Session store location (`~/.Glassbox/sessions.db`) and plaintext-vs-envelope split | `internal/session/store.go` (`NewStore`), `internal/session/encryption.go` (`SessionPayload`) |
+| Trace export files written `0644` | `internal/cmd/trace.go` (`os.WriteFile(..., 0o644)`) |
 
 ## Consequences
 
@@ -326,3 +336,5 @@ approach is planned as the `AuditPayloadSchema` matures.
 - [Snapshot Deduplication](../snapshot-deduplication.md)
 - [Deep Link Parameter Semantics](deeplink-parameters.md)
 - [Bindings Environments](../bindings-environments.md)
+- [Session Portability](../session-portability.md)
+- [Session Reference](../session-reference.md)

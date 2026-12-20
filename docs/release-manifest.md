@@ -40,12 +40,28 @@ anyone verify a release without trusting the build environment.
       "sha256": "<64-hex-chars>",
       "size":  64,
       "kind":  "metadata"
+    },
+    {
+      "name":  "glassbox-v1.2.3.spdx.json",
+      "sha256": "<64-hex-chars>",
+      "size":  987654,
+      "kind":  "metadata"
     }
   ],
   "provenance": {
     "signer_identity": "ci-pipeline",
     "key_id":          "<fingerprint>",
     "algorithm":       "ed25519"
+  },
+  "build_provenance": {
+    "source_repository": "https://github.com/dotandev/glassbox",
+    "source_ref":        "refs/tags/v1.2.3",
+    "commit_sha":        "e3b0c44298fc1c149afb4c8996fb92427ae41e4d",
+    "go_version":        "go1.26.0 linux/amd64",
+    "build_runner_os":   "ubuntu-24.04",
+    "build_workflow":    ".github/workflows/release.yml",
+    "build_run_id":      "12345678901",
+    "source_date_epoch": 1767225600
   },
   "manifest_hash": "<64-hex-chars>",
   "signature":     "<128-hex-chars>",
@@ -61,7 +77,7 @@ anyone verify a release without trusting the build environment.
 | `version` | Semver release tag (e.g. `v1.2.3`). |
 | `commit` | Full git commit SHA the release was built from. |
 | `build_date` | RFC3339 UTC timestamp of the build. |
-| `sbom_ref` | Filename of the SBOM artifact if one was generated, otherwise absent. |
+| `sbom_ref` | Filename of the SBOM artifact (`.spdx.json`, `.sbom.json`, or `.cdx.json`) if one was generated, otherwise absent. Auto-detected from the release directory when `--sbom-ref` / `SBOM_REF` is not set. The SBOM file is also listed in `artifacts[]` and hashed like every other release file. |
 | `artifacts[].name` | Bare filename (no directory). Every release file appears exactly once. |
 | `artifacts[].platform` | Target OS/arch in `os/arch` form. Empty for platform-independent files. |
 | `artifacts[].sha256` | Lower-case hex SHA-256 of the file. |
@@ -70,6 +86,15 @@ anyone verify a release without trusting the build environment.
 | `provenance.signer_identity` | Human-readable label for the signing entity. |
 | `provenance.key_id` | Opaque key identifier (fingerprint, ARN, label). |
 | `provenance.algorithm` | Signing algorithm — always `"ed25519"`. |
+| `build_provenance` | Optional object recording the source revision and CI environment that produced the release. Part of the signed body (covered by `manifest_hash`); omitted entirely when unset. See [Release Provenance](./release-provenance.md) for verification steps. |
+| `build_provenance.source_repository` | Canonical VCS URL of the source repository. |
+| `build_provenance.source_ref` | Fully-qualified git ref that was built (e.g. `refs/tags/v1.2.3`). |
+| `build_provenance.commit_sha` | Full commit SHA the binaries were compiled from (mirrors top-level `commit`). |
+| `build_provenance.go_version` | Go toolchain version used to compile the binaries. |
+| `build_provenance.build_runner_os` | Operating system of the CI build runner. |
+| `build_provenance.build_workflow` | CI workflow file that produced the release. |
+| `build_provenance.build_run_id` | CI run identifier for locating build logs. |
+| `build_provenance.source_date_epoch` | Unix timestamp used as `SOURCE_DATE_EPOCH` for reproducible archives. |
 | `manifest_hash` | Hex SHA-256 of the canonical JSON of the manifest body (all fields above). This is the exact bytes that were signed. |
 | `signature` | Hex Ed25519 signature over the raw bytes of `manifest_hash`. |
 | `public_key` | Hex Ed25519 public key that produced `signature`. |
@@ -90,6 +115,25 @@ anyone verify a release without trusting the build environment.
 
 The private key is **never written to disk** by any script and is **never
 embedded** in the manifest or repository.
+
+## Component, license, and dependency findings
+
+A signed release also carries machine-readable supply-chain data so
+maintainers and customers can locate component, license, and dependency
+findings without reading build logs:
+
+| Finding | Where to look |
+|---------|---------------|
+| Component inventory (Go modules, Cargo crates, npm packages) | The SPDX 2.3 SBOM named by `sbom_ref` (e.g. `glassbox-v1.2.3.spdx.json`). It is hashed and listed in `artifacts[]` like every other release file, so its integrity is covered by the manifest signature. |
+| SBOM structure and manifest coverage | `scripts/verify-sbom.sh <sbom.spdx.json> --manifest manifest.json` — requires only bash and python3. See [CI artifacts](./ci-artifacts.md). |
+| Dependency additions, removals, version and license changes between releases | `scripts/sbom-diff.sh <old.spdx.json> <new.spdx.json>`; worked example in [Compatibility matrix](./compatibility-matrix.md). |
+| License policy (allowed and prohibited licenses) | [License policy](./license-policy.md) backed by `license-policy.json` at the repository root. |
+| Known vulnerabilities in dependencies | `scripts/sbom-vuln-scan.sh` (osv-scanner against Go, Rust, and npm lockfiles); see [Vulnerability scanner](./vulnerability-scanner.md). |
+
+`sbom_ref` is populated automatically when `generate-release-manifest` finds a
+`.spdx.json`, `.sbom.json`, or `.cdx.json` file in the release directory, or
+explicitly via the `--sbom-ref` flag / `SBOM_REF` environment variable. It is a
+pointer only — the SBOM's integrity comes from its own `artifacts[]` entry.
 
 ## Offline verification
 
